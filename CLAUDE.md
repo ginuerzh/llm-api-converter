@@ -86,6 +86,8 @@ Anthropic SSE → OpenAI SSE delta chunks
 | `convert/anthropic_to_openai.go` | Anthropic → OpenAI Chat (request + response) |
 | `convert/openai_to_anthropic.go` | OpenAI Chat → Anthropic (request + response) |
 | `convert/responses.go` | Responses API ↔ Chat Completions |
+| `convert/chat_responses.go` | Chat Completions request → Responses request, Responses reply → Chat reply |
+| `convert/stream_responses_to_chat.go` | Responses SSE → OpenAI Chat delta chunks |
 | `convert/stream.go` | `StreamConverter` — OpenAI streaming delta chunks → Anthropic SSE event sequence |
 | `convert/stream_anthropic.go` | Anthropic SSE state machine |
 | `convert/stream_responses.go` | Responses API SSE state machine |

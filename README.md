@@ -359,6 +359,8 @@ Claude Code sends Anthropic `POST /v1/messages` to the proxy. GOST intercepts it
 | Gemini Response → OpenAI Response | Reverse: Gemini response → OpenAI Chat response |
 | Gemini Response → Anthropic Response | Reverse: Gemini response → Anthropic response |
 | Responses API Request → Chat Completions Request | For forwarding Codex CLI (Responses API) to OpenAI Chat Completions backends |
+| Chat Completions Request → Responses API Request | For forwarding OpenAI Chat clients to Responses-only upstreams (tool calls, tools and structured output included) |
+| Responses API Response → Chat Completions Response | Converting a Responses reply back to OpenAI Chat format |
 | Responses API Request → Anthropic Request | When the model-map routes a Responses request to an Anthropic downstream |
 | Chat Completions Response → Responses API Response | Converting upstream Chat response back to Responses API format |
 | Anthropic Response → Responses API Response | Converting upstream Anthropic response back to Responses API format |
@@ -376,6 +378,8 @@ Supports text, thinking (reasoning), and tool call deltas with proper content bl
 **Gemini SSE → OpenAI** — Converts Gemini `streamGenerateContent` SSE chunks (complete `GeminiChatResponse` JSON per chunk) into OpenAI delta chunks with `finish_reason` + `[DONE]` markers.
 
 **Gemini SSE → Anthropic** — Converts Gemini SSE chunks into the Anthropic SSE event sequence, tracking content block transitions (text ↔ tool_use).
+
+**Responses API SSE → OpenAI Chat** — Converts the Responses event sequence back into OpenAI delta chunks (role chunk, text/reasoning deltas, tool-call deltas, finish chunk with usage, one `[DONE]`).
 
 **Responses API SSE** — Converts Chat Completions streaming deltas into the Responses API SSE event sequence:
 

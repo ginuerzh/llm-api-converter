@@ -357,6 +357,8 @@ Claude Code 将 Anthropic 格式的 `POST /v1/messages` 发送到代理。GOST �
 | Gemini Response → OpenAI Response | 反向：Gemini 响应 → OpenAI Chat 响应 |
 | Gemini Response → Anthropic Response | 反向：Gemini 响应 → Anthropic 响应 |
 | Responses API Request → Chat Completions Request | 用于将 Codex CLI（Responses API）转发到 OpenAI Chat Completions 后端 |
+| Chat Completions Request → Responses API Request | 用于将 OpenAI Chat 客户端转发到只提供 Responses API 的上游（含工具调用、tools 与结构化输出） |
+| Responses API Response → Chat Completions Response | 将 Responses 响应转换回 OpenAI Chat 格式 |
 | Responses API Request → Anthropic Request | 当 model-map 将 Responses 请求路由到 Anthropic 下游时 |
 | Chat Completions Response → Responses API Response | 将上游 Chat 响应转换回 Responses API 格式 |
 | Anthropic Response → Responses API Response | 将上游 Anthropic 响应转换回 Responses API 格式 |
@@ -374,6 +376,8 @@ message_start → ping → content_block_start → content_block_delta* → cont
 **Gemini SSE → OpenAI** —— 将 Gemini `streamGenerateContent` SSE 分块（每块包含完整 `GeminiChatResponse` JSON）转换为 OpenAI delta 分块，含 `finish_reason` + `[DONE]` 标记。
 
 **Gemini SSE → Anthropic** —— 将 Gemini SSE 分块转换为 Anthropic SSE 事件序列，跟踪内容块类型切换（text ↔ tool_use）。
+
+**Responses API SSE → OpenAI Chat** —— 将 Responses 事件序列转换回 OpenAI delta 分块（role 分块、文本/推理 delta、工具调用 delta、带 usage 的结束分块、恰好一个 `[DONE]`）。
 
 **Responses API SSE** —— 将 Chat Completions 流式 delta 转换为 Responses API SSE 事件序列：
 
