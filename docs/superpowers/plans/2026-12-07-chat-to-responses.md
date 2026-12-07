@@ -130,12 +130,22 @@ Event mapping (Responses event → Chat chunk):
 - `response.failed` / error event → Chat-shaped error chunk; never a second `[DONE]`.
 - Unknown events are ignored.
 
-- [ ] **Step 1: Write failing tests** for a full text stream, a tool-call stream (added + argument deltas + completed), a reasoning stream, usage on completion, failed stream, and `HandleSSEEvent` wiring (chat client, responses upstream session → handler chosen, and `[DONE]` emitted once).
-- [ ] **Step 2: Run them red.**
-- [ ] **Step 3: Implement the handler and the routing branch.**
-- [ ] **Step 4: Run `./convert` gate.**
+- [x] **Step 1: Write failing tests** for a full text stream, a tool-call stream (added + argument deltas + completed), a reasoning stream, usage on completion, failed stream, and `HandleSSEEvent` wiring (chat client, responses upstream session → handler chosen, and `[DONE]` emitted once).
+- [x] **Step 2: Run them red.**
+- [x] **Step 3: Implement the handler and the routing branch.**
+- [x] **Step 4: Run `./convert` gate.**
 
-**Implementation record — Task 3** _(fill in after the task)_
+**Implementation record — Task 3**
+
+- Date/status: 2026-12-07, DONE. `ResponsesToOpenAIStreamConverter` is wired into `HandleSSEEvent`; 6 new tests and the `./convert` gate pass.
+- Repository/commit: `llm-api-converter` worktree `/tmp/opencode/worktrees/llm-api-converter-chat-responses` (branch `feat/chat-to-responses`), implementation commit `1b065ba` (this record lands in the following docs commit).
+- Files changed: created `convert/stream_responses_to_chat.go`; created `convert/stream_responses_to_chat_test.go`; `convert/convert.go` (the `responses → chat` start-phase branch and the new handler in the end-phase interrupted-stream `EmitError` switch); this plan.
+- Tests/commands and results:
+  - RED: `GOWORK=off go test ./convert -run 'TestResponsesToOpenAIStream|TestHandleSSEEventResponsesToOpenAI' -count=1` → build failure, `undefined: NewResponsesToOpenAIStreamConverter`, `undefined: ResponsesToOpenAIStreamConverter`.
+  - GREEN: same command with `-v` → PASS (6 tests: text, tool calls, parallel calls, reasoning, failed, HandleSSEEvent wiring).
+  - Package gate: `GOWORK=off go test ./convert -count=1` → `ok`; `GOWORK=off go vet ./convert` → no output; `gofmt -l` clean on the new files.
+- Review findings and fixes: the first implementation appended `EmitError`'s `[]byte` into a `[][]byte` event slice (build error); fixed by appending conditionally. Argument text is emitted exactly once: deltas mark the item sent, and the done events only fill in when nothing was streamed, so a shim that sends both cannot duplicate the arguments. A tool-calling turn forces `finish_reason: tool_calls` (Chat clients only run tools on that reason), and a failed stream emits the error instead of a finish chunk and `[DONE]`.
+- Deferred items/limitations: `response.refusal.delta` and annotations are not mapped; `[DONE]` is emitted on normal completion only.
 
 ---
 
