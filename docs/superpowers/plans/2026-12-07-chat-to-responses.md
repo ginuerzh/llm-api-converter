@@ -1,0 +1,143 @@
+# Chat → Responses conversion Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Make an OpenAI Chat Completions client work against a Responses-API-only upstream: convert the Chat request into a Responses request, and convert the Responses reply (non-streaming and SSE) back into Chat Completions shapes.
+
+**Why:** cuttle's `oc-go-free` node serves `subq-savant-1.4-free`, which opencode exposes only through the Responses API. Its Chat and Anthropic endpoints are shims that reject tool-call history (`input/N/output: must be string; must be array; must match a schema in anyOf`) and stop sequences. Routing Chat inbound traffic to the Responses endpoint needs the missing `Chat → Responses` request converter and the `Responses → Chat` response converters; `Anthropic → Responses` already exists.
+
+**Architecture:** `convert/` is a symmetric registry of `ConversionKey{source, downstream}` functions on non-streaming bodies plus a streaming handler selection in `HandleSSEEvent`. This plan adds the two missing registry entries and one streaming handler, reusing the existing Responses types (`ResponsesRequest`, `ResponsesResponse`, `ResponsesStreamEvent`) and the existing Chat types. No engine or rewriter code changes.
+
+**Tech Stack:** Go 1.27, `encoding/json`, standard library only.
+
+**Spec:** this plan (no separate spec).
+
+## Global Constraints
+
+- Round-trip fidelity for what the protocols share. Fields with no Responses equivalent (`stop`, `frequency_penalty`, `presence_penalty`, `n`, `logprobs`, `top_logprobs`, `logit_bias`, `seed`, `user`, `stream_options`) are dropped with a `slog.Debug`, never forwarded.
+- `function_call_output.output` is always a JSON **string** (this upstream rejects arrays). Tool message content is flattened to text; image parts become a short `[image omitted]` marker with a debug log.
+- Never invent a call id: use `tool_call.id`, and fall back to a generated `call_<hex>` only when it is empty.
+- Do not change existing conversions or their tests. Every new behavior gets a test; do not weaken existing assertions.
+- Keep `detectSource` semantics: no new request marker may shadow Chat detection.
+- Code, comments, docs and commit messages in English.
+- Work in the worktree `/tmp/opencode/worktrees/llm-api-converter-chat-responses` (branch `feat/chat-to-responses`) with `GOWORK=off`; sibling workspace `go.work` must not leak local modules in.
+- Commit after each completed task, filling that task's Implementation record in the same commit. Never push.
+
+## Review Focus
+
+- System/developer messages become `instructions`, not input items, and consecutive system messages join deterministically (Task 1).
+- Tool-call pairing: assistant `tool_calls` become `function_call` items, `tool` messages become `function_call_output` items in order, and an unanswered call stays valid as the last item (Task 1).
+- Chat `tools[].function` flattens to Responses `{type:"function", name, description, parameters}`, and `tool_choice` maps all four shapes (Task 1).
+- `max_completion_tokens` wins over `max_tokens`; `response_format` maps to `text.format` (Task 1).
+- A Responses reply with text + reasoning + several function calls becomes ONE Chat choice with `content`, `reasoning_content` and coalesced `tool_calls`; `finish_reason` is `tool_calls` when calls exist (Task 2).
+- Usage maps both ways, including cached and reasoning tokens (Task 2).
+- The SSE handler emits exactly one terminal `[DONE]`, a role chunk first, tool-call deltas keyed by a stable index, and never emits Anthropic events (Task 3).
+
+---
+
+### Task 1: Chat request → Responses request
+
+**Files:**
+- Create: `convert/chat_responses.go`
+- Modify: `convert/registry.go`
+- Test: `convert/chat_responses_test.go`
+
+**Interfaces:**
+- Produces: `func ConvertChatToResponsesRequest(body []byte, opts *ConvertOptions) ([]byte, error)`.
+- Produces: `conversions[ConversionKey{ProtocolOpenAIChat, ProtocolOpenAIResponses}] = convertChatRequestToResponses` (a wrapper that skips bodies without `messages`, like `convertAnthropicRequestToResponses`).
+
+Mapping:
+- `model` → resolved target via `requestTargetModel(req.Model, opts)`.
+- `messages` → `input` items: `system`/`developer` → `instructions` text; `user` → `message` item with `input_text`/`input_image` parts; `assistant` text → `message` item role assistant with `output_text`; assistant `tool_calls` → `function_call` items (`call_id`, `name`, `arguments`); `tool` → `function_call_output` items (`call_id`, string `output`).
+- `max_completion_tokens` else `max_tokens` → `max_output_tokens`; `temperature`/`top_p`; `stream`; `tools`; `tool_choice`; `parallel_tool_calls`; `response_format` → `text.format`; `reasoning_effort` → `reasoning.effort`; `metadata`.
+- `store: false` always.
+
+- [x] **Step 1: Write failing tests** covering: plain user message; system + user; multi-turn assistant text; assistant tool call + tool result (string output, and content-parts tool result flattened to a string); two parallel calls; unanswered trailing call; tools/tool_choice (auto/none/required/named); max_completion_tokens precedence; dropped `stop`/`n`; `response_format` json_schema; `reasoning_effort`; a body without `messages` returned unchanged.
+- [x] **Step 2: Run them red** (`GOWORK=off go test ./convert -run TestConvertChatToResponsesRequest -count=1`).
+- [x] **Step 3: Implement** the converter and register it.
+- [x] **Step 4: Run the focused tests and `GOWORK=off go test ./convert -count=1`.**
+
+**Implementation record — Task 1**
+
+- Date/status: 2026-12-07, DONE. `ConvertChatToResponsesRequest` is registered for `{chat, responses}`; all new tests and the `./convert` gate pass.
+- Repository/commit: `llm-api-converter` worktree `/tmp/opencode/worktrees/llm-api-converter-chat-responses` (branch `feat/chat-to-responses`), implementation commit `927b2c5`; this plan lands in the following docs commit.
+- Files changed: created `convert/chat_responses.go`; created `convert/chat_responses_test.go`; `convert/registry.go` (registry entry); `convert/anthropic_responses_test.go` (see review findings); this plan.
+- Tests/commands and results:
+  - RED: `GOWORK=off go test ./convert -run TestConvertChatToResponsesRequest -count=1` → build failure, `undefined: ConvertChatToResponsesRequest`.
+  - GREEN: same command → PASS (8 top-level tests).
+  - Package gate: `GOWORK=off go test ./convert -count=1` → `ok`; `GOWORK=off go vet ./convert` → no output; `gofmt -l convert/` lists only files that were already unformatted on `main`, none of the changed ones.
+- Review findings and fixes: the pre-existing `TestConvertUnknownResponsesPairFails` asserted that a Chat request targeting a Responses upstream fails with `no converter`. That premise is exactly what this task removes, so the test now uses a Gemini source (still an unregistered pair) for the failure assertion, and a new `TestConvertChatClientToResponsesUpstream` asserts the Chat→Responses conversion succeeds through `Convert()`. Tool results are flattened to a string because this upstream rejects `function_call_output.output` arrays; image parts become `[image omitted]`. Assistant `reasoning_content` is dropped with a debug log (a Responses reasoning item needs an id and opaque content).
+- Deferred items/limitations: reasoning replay in the other direction is not attempted; Chat `stop` is dropped rather than mapped. No response-direction converter yet (Task 2).
+
+---
+
+### Task 2: Responses reply → Chat reply (non-streaming)
+
+**Files:**
+- Modify: `convert/chat_responses.go`
+- Modify: `convert/registry.go`
+- Test: `convert/chat_responses_test.go`
+
+**Interfaces:**
+- Produces: `func ConvertResponsesToChatResponse(body []byte, opts *ConvertOptions) ([]byte, error)`.
+- Produces: `conversions[ConversionKey{ProtocolOpenAIResponses, ProtocolOpenAIChat}] = convertResponsesResponseToChat`.
+
+Mapping:
+- `id` `resp_x` → `chatcmpl-x`; `created` from `created_at`; `model` via `resolveResponseModel`.
+- One choice: `message.role=assistant`, `content` = concatenated message `output_text`, `reasoning_content` = joined reasoning summaries, `tool_calls` = every `function_call` item (`id` = `call_id` when set, `type: function`, `function.arguments` canonicalized).
+- `finish_reason`: `tool_calls` when any call, else `length` for `status=incomplete` with `max_output_tokens`, `content_filter` for the filter reason, otherwise `stop`.
+- `usage`: `input_tokens`/`output_tokens`/`total_tokens`, cached tokens → `prompt_tokens_details.cached_tokens`, reasoning tokens → `completion_tokens_details.reasoning_tokens`.
+- A failed response (`status=failed` or `error`) maps to a Chat-shaped error body.
+
+- [ ] **Step 1: Write failing tests**: text-only; reasoning + text; multiple function calls; incomplete/`length`; failed response; usage details; empty output.
+- [ ] **Step 2: Run them red.**
+- [ ] **Step 3: Implement and register.**
+- [ ] **Step 4: Run `./convert` gate.**
+
+**Implementation record — Task 2** _(fill in after the task)_
+
+---
+
+### Task 3: Responses SSE → Chat SSE
+
+**Files:**
+- Create: `convert/stream_responses_to_chat.go`
+- Modify: `convert/convert.go` (`HandleSSEEvent` start branch)
+- Test: `convert/stream_responses_to_chat_test.go`
+
+**Interfaces:**
+- Produces: `type ResponsesToOpenAIStreamConverter struct` implementing `responsesStreamHandler` (`HandleStreamStart`, `HandleChunk`, `HandleStreamEnd`, `EmitError`).
+- Produces: `func NewResponsesToOpenAIStreamConverter(model string) *ResponsesToOpenAIStreamConverter`.
+- Produces: in `HandleSSEEvent`, `if from == ProtocolOpenAIResponses && target == ProtocolOpenAIChat { ... }` registering the handler on the session.
+
+Event mapping (Responses event → Chat chunk):
+- `response.created` → first chunk with `delta.role=assistant`.
+- `response.output_item.added` with a `message` item → nothing; with `function_call` → tool-call delta carrying `index`, `id` (call_id), `type`, `function.name`.
+- `response.output_text.delta` → `delta.content`.
+- `response.reasoning_summary_text.delta` / `response.reasoning_text.delta` → `delta.reasoning_content`.
+- `response.function_call_arguments.delta` → `delta.tool_calls[0].function.arguments`.
+- `response.completed` / `response.incomplete` → final chunk with `finish_reason` + `usage`, then `data: [DONE]`.
+- `response.failed` / error event → Chat-shaped error chunk; never a second `[DONE]`.
+- Unknown events are ignored.
+
+- [ ] **Step 1: Write failing tests** for a full text stream, a tool-call stream (added + argument deltas + completed), a reasoning stream, usage on completion, failed stream, and `HandleSSEEvent` wiring (chat client, responses upstream session → handler chosen, and `[DONE]` emitted once).
+- [ ] **Step 2: Run them red.**
+- [ ] **Step 3: Implement the handler and the routing branch.**
+- [ ] **Step 4: Run `./convert` gate.**
+
+**Implementation record — Task 3** _(fill in after the task)_
+
+---
+
+### Task 4: Engine integration, docs, full gate
+
+**Files:**
+- Test: `convert/convert_test.go` (or a new `convert/chat_responses_engine_test.go`)
+- Modify: `README.md`, `README.zh-CN.md` (conversion matrix), `CLAUDE.md` (package layout line for `chat_responses.go`)
+
+- [ ] **Step 1: Write an engine-level test**: `Convert()` on a Chat request with a model map resolving to a Responses upstream returns a Responses request and stores `Session{From: chat, To: responses}`; `Convert()` on the Responses reply returns a Chat reply; `HandleSSEEvent` start/event/end on a Responses SSE stream returns Chat chunks ending in `[DONE]`.
+- [ ] **Step 2: Run it.**
+- [ ] **Step 3: Update the docs** (conversion matrix rows `OpenAI Request → Responses Request`, `Responses Response → OpenAI Response`, `Responses SSE → OpenAI SSE`).
+- [ ] **Step 4: Full gate**: `GOWORK=off go build ./...`, `go vet ./...`, `go test ./... -count=1`.
+
+**Implementation record — Task 4** _(fill in after the task)_
