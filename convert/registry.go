@@ -29,6 +29,9 @@ func init() {
 	conversions[ConversionKey{ProtocolAnthropic, ProtocolOpenAIResponses}] = convertAnthropicRequestToResponses
 	// Responses reply → Anthropic client (one-way response converter).
 	conversions[ConversionKey{ProtocolOpenAIResponses, ProtocolAnthropic}] = convertResponsesResponseToAnthropic
+
+	// OpenAI Chat client → Responses upstream (request converter).
+	conversions[ConversionKey{ProtocolOpenAIChat, ProtocolOpenAIResponses}] = ConvertChatToResponsesRequest
 }
 
 // convertAnthropicBodyToOpenAI dispatches an Anthropic body (request or response)

@@ -211,13 +211,29 @@ func TestConvertResponsesClientStillPassesThrough(t *testing.T) {
 }
 
 func TestConvertUnknownResponsesPairFails(t *testing.T) {
+	// Chat → Responses is now registered (convert/chat_responses.go); Gemini →
+	// Responses is still a genuinely missing pair and must keep failing loudly.
 	opts := &ConvertOptions{
 		Direction: "request",
-		ModelMap:  ModelMap{{SourcePrefix: "gpt", TargetModel: "deepseek-v4.1-flash-1017", Protocol: "responses"}},
+		ModelMap:  ModelMap{{SourcePrefix: "gem", TargetModel: "subq-savant-1.4-free", Protocol: "responses"}},
 	}
-	_, err := Convert([]byte(`{"model":"gpt-5","tool_choice":"auto","messages":[{"role":"user","content":"hi"}]}`), opts)
+	_, err := Convert([]byte(`{"model":"gem-1","contents":[{"parts":[{"text":"hi"}]}]}`), opts)
 	if err == nil || !strings.Contains(err.Error(), "no converter") {
 		t.Fatalf("err = %v, want a missing-converter diagnostic", err)
+	}
+}
+
+func TestConvertChatClientToResponsesUpstream(t *testing.T) {
+	opts := &ConvertOptions{
+		Direction: "request",
+		ModelMap:  ModelMap{{SourcePrefix: "claude", TargetModel: "subq-savant-1.4-free", Protocol: "responses"}},
+	}
+	out, err := Convert([]byte(`{"model":"claude-opus-5-5","messages":[{"role":"user","content":"hi"}],"stop":["x"]}`), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `"input"`) || strings.Contains(string(out), `"stop"`) {
+		t.Fatalf("not converted to a Responses request: %s", out)
 	}
 }
 
