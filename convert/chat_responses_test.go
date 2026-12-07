@@ -328,3 +328,139 @@ func equalStrings(a, b []string) bool {
 	}
 	return true
 }
+
+func TestConvertResponsesToChatResponseText(t *testing.T) {
+	body := `{
+		"id":"resp_1","object":"response","created_at":123,"status":"completed","model":"subq-savant-1.4-free",
+		"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"},{"type":"output_text","text":" world"}]}],
+		"usage":{"input_tokens":10,"output_tokens":3,"total_tokens":13}
+	}`
+	out, err := ConvertResponsesToChatResponse([]byte(body), &ConvertOptions{RequestModel: "claude-opus-5-5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := decodeObject(t, out)
+	if resp["object"] != "chat.completion" || resp["created"] != float64(123) {
+		t.Fatalf("envelope = %#v", resp)
+	}
+	if resp["model"] != "claude-opus-5-5" {
+		t.Fatalf("model = %#v, want the client model", resp["model"])
+	}
+	choice := resp["choices"].([]any)[0].(map[string]any)
+	msg := choice["message"].(map[string]any)
+	if msg["role"] != "assistant" || msg["content"] != "hello world" {
+		t.Fatalf("message = %#v", msg)
+	}
+	if choice["finish_reason"] != "stop" {
+		t.Fatalf("finish_reason = %#v", choice["finish_reason"])
+	}
+	usage := resp["usage"].(map[string]any)
+	if usage["prompt_tokens"] != float64(10) || usage["completion_tokens"] != float64(3) || usage["total_tokens"] != float64(13) {
+		t.Fatalf("usage = %#v", usage)
+	}
+}
+
+func TestConvertResponsesToChatResponseReasoning(t *testing.T) {
+	body := `{"id":"resp_2","object":"response","status":"completed","model":"m","output":[
+		{"type":"reasoning","summary":[{"type":"summary_text","text":"thinking"},{"type":"summary_text","text":" hard"}]},
+		{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}
+	]}`
+	out, err := ConvertResponsesToChatResponse([]byte(body), &ConvertOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := decodeObject(t, out)["choices"].([]any)[0].(map[string]any)["message"].(map[string]any)
+	if msg["reasoning_content"] != "thinking hard" {
+		t.Fatalf("reasoning_content = %#v", msg["reasoning_content"])
+	}
+	if msg["content"] != "answer" {
+		t.Fatalf("content = %#v", msg["content"])
+	}
+}
+
+func TestConvertResponsesToChatResponseToolCalls(t *testing.T) {
+	body := `{"id":"resp_3","object":"response","status":"completed","model":"m","output":[
+		{"type":"function_call","id":"fc_1","call_id":"call_a","name":"Read","arguments":"{\"path\":\"a.txt\"}"},
+		{"type":"function_call","id":"fc_2","call_id":"call_b","name":"Glob","arguments":"{}"}
+	]}`
+	out, err := ConvertResponsesToChatResponse([]byte(body), &ConvertOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	choice := decodeObject(t, out)["choices"].([]any)[0].(map[string]any)
+	msg := choice["message"].(map[string]any)
+	calls := msg["tool_calls"].([]any)
+	if len(calls) != 2 {
+		t.Fatalf("tool_calls = %#v", calls)
+	}
+	first := calls[0].(map[string]any)
+	fn := first["function"].(map[string]any)
+	if first["id"] != "call_a" || first["type"] != "function" || fn["name"] != "Read" || fn["arguments"] != `{"path":"a.txt"}` {
+		t.Fatalf("first call = %#v", first)
+	}
+	if msg["content"] != nil {
+		t.Fatalf("content = %#v, want null next to tool calls", msg["content"])
+	}
+	if choice["finish_reason"] != "tool_calls" {
+		t.Fatalf("finish_reason = %#v", choice["finish_reason"])
+	}
+}
+
+func TestConvertResponsesToChatResponseIncomplete(t *testing.T) {
+	body := `{"id":"resp_4","object":"response","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"model":"m","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"cut"}]}]}`
+	out, err := ConvertResponsesToChatResponse([]byte(body), &ConvertOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	choice := decodeObject(t, out)["choices"].([]any)[0].(map[string]any)
+	if choice["finish_reason"] != "length" {
+		t.Fatalf("finish_reason = %#v, want length", choice["finish_reason"])
+	}
+}
+
+func TestConvertResponsesToChatResponseFailed(t *testing.T) {
+	body := `{"id":"resp_5","object":"response","status":"failed","error":{"code":"server_error","message":"boom"},"model":"m","output":[]}`
+	out, err := ConvertResponsesToChatResponse([]byte(body), &ConvertOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := decodeObject(t, out)
+	errObj, ok := resp["error"].(map[string]any)
+	if !ok || errObj["message"] != "boom" {
+		t.Fatalf("error = %#v, want a Chat error body", resp)
+	}
+	if _, hasChoices := resp["choices"]; hasChoices {
+		t.Fatalf("failed response must not carry choices: %#v", resp)
+	}
+}
+
+func TestConvertResponsesToChatResponseUsageDetails(t *testing.T) {
+	body := `{"id":"resp_6","object":"response","status":"completed","model":"m","output":[],
+		"usage":{"input_tokens":100,"output_tokens":20,"total_tokens":120,
+		"input_tokens_details":{"cached_tokens":80},"output_tokens_details":{"reasoning_tokens":12}}}`
+	out, err := ConvertResponsesToChatResponse([]byte(body), &ConvertOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := decodeObject(t, out)["usage"].(map[string]any)
+	details := usage["prompt_tokens_details"].(map[string]any)
+	if details["cached_tokens"] != float64(80) {
+		t.Fatalf("prompt_tokens_details = %#v", details)
+	}
+	completion := usage["completion_tokens_details"].(map[string]any)
+	if completion["reasoning_tokens"] != float64(12) {
+		t.Fatalf("completion_tokens_details = %#v", completion)
+	}
+}
+
+func TestConvertResponsesToChatResponseEmptyOutput(t *testing.T) {
+	body := `{"id":"resp_7","object":"response","status":"completed","model":"m","output":[]}`
+	out, err := ConvertResponsesToChatResponse([]byte(body), &ConvertOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	choice := decodeObject(t, out)["choices"].([]any)[0].(map[string]any)
+	if choice["finish_reason"] != "stop" {
+		t.Fatalf("finish_reason = %#v", choice["finish_reason"])
+	}
+}

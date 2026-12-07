@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 )
 
 // ConvertChatToResponsesRequest converts an OpenAI Chat Completions request
@@ -303,4 +304,145 @@ func chatResponseFormatToResponsesText(format *OpenAIResponseFormat) *ResponsesT
 		return &ResponsesText{Format: out}
 	}
 	return nil
+}
+
+// ConvertResponsesToChatResponse converts an OpenAI Responses reply into an
+// OpenAI Chat Completions reply: one choice carrying the message text, the
+// reasoning summary and every function call as a tool call.
+func ConvertResponsesToChatResponse(body []byte, opts *ConvertOptions) ([]byte, error) {
+	var resp ResponsesResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("unmarshal Responses response: %w", err)
+	}
+	if resp.Status == "failed" || resp.Error != nil {
+		return responsesErrorToChat(resp), nil
+	}
+
+	id := resp.ID
+	if rest, ok := strings.CutPrefix(id, "resp_"); ok {
+		id = "chatcmpl-" + rest
+	} else if id == "" {
+		id = "chatcmpl-" + randHex(16)
+	}
+	created := resp.CreatedAt
+	if created == 0 {
+		created = time.Now().Unix()
+	}
+	out := OpenAIChatResponse{
+		ID:      id,
+		Object:  "chat.completion",
+		Created: created,
+		Model:   resolveResponseModel(resp.Model, opts),
+	}
+
+	var textParts, reasoningParts []string
+	var calls []OpenAIToolCall
+	for _, item := range resp.Output {
+		switch item.Type {
+		case "message":
+			for _, part := range item.Content {
+				if part.Type == "output_text" && part.Text != "" {
+					textParts = append(textParts, part.Text)
+				}
+			}
+		case "reasoning":
+			for _, summary := range item.Summary {
+				if summary.Text != "" {
+					reasoningParts = append(reasoningParts, summary.Text)
+				}
+			}
+		case "function_call":
+			callID := item.CallID
+			if callID == "" {
+				callID = item.ID
+			}
+			calls = append(calls, OpenAIToolCall{
+				ID:   chatToolCallID(callID),
+				Type: "function",
+				Function: OpenAIFunctionCall{
+					Name:      item.Name,
+					Arguments: canonicalJSONString(item.Arguments),
+				},
+			})
+		}
+	}
+
+	msg := OpenAIMessage{Role: "assistant"}
+	text := strings.Join(textParts, "")
+	if len(calls) > 0 {
+		msg.ToolCalls = calls
+		// Chat clients expect null content next to tool calls unless the
+		// assistant also spoke.
+		if text != "" {
+			msg.Content = text
+		}
+	} else {
+		msg.Content = text
+	}
+	if len(reasoningParts) > 0 {
+		msg.ReasoningContent = strings.Join(reasoningParts, "")
+	}
+
+	finish := "stop"
+	switch {
+	case len(calls) > 0:
+		finish = "tool_calls"
+	case resp.Status == "incomplete":
+		finish = "length"
+		if details, ok := resp.IncompleteDetails.(map[string]any); ok {
+			if reason, _ := details["reason"].(string); reason == "content_filter" {
+				finish = "content_filter"
+			}
+		}
+	}
+
+	out.Choices = []OpenAIChoice{{
+		Index:        0,
+		Message:      msg,
+		FinishReason: &finish,
+	}}
+	out.Usage = responsesUsageToChatUsage(resp.Usage)
+	return json.Marshal(out)
+}
+
+// responsesUsageToChatUsage maps Responses usage counters onto Chat ones.
+func responsesUsageToChatUsage(u *ResponsesUsage) OpenAIUsage {
+	if u == nil {
+		return OpenAIUsage{}
+	}
+	out := OpenAIUsage{
+		PromptTokens:     u.InputTokens,
+		CompletionTokens: u.OutputTokens,
+		TotalTokens:      u.TotalTokens,
+	}
+	if out.TotalTokens == 0 {
+		out.TotalTokens = out.PromptTokens + out.CompletionTokens
+	}
+	if d := u.InputTokensDetails; d != nil && d.CachedTokens > 0 {
+		out.PromptTokensDetails = &OpenAIPromptTokensDetails{CachedTokens: d.CachedTokens}
+	}
+	if d := u.OutputTokensDetails; d != nil && d.ReasoningTokens > 0 {
+		out.CompletionTokensDetails = &OpenAICompletionTokensDetails{ReasoningTokens: d.ReasoningTokens}
+	}
+	return out
+}
+
+// responsesErrorToChat renders a failed Responses reply as a Chat error body.
+func responsesErrorToChat(resp ResponsesResponse) []byte {
+	message := "upstream response failed"
+	code := ""
+	if m, ok := resp.Error.(map[string]any); ok {
+		if s, _ := m["message"].(string); s != "" {
+			message = s
+		}
+		if s, _ := m["code"].(string); s != "" {
+			code = s
+		}
+	}
+	errObj := map[string]any{"message": message, "type": "server_error", "param": nil}
+	if code != "" {
+		errObj["code"] = code
+	}
+	out, _ := json.Marshal(map[string]any{"error": errObj})
+	return out
 }
