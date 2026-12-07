@@ -998,6 +998,38 @@ func HandleSSEEvent(sid, phase string, eventIndex int, data []byte, opts *Conver
 			return startData, nil
 		}
 
+		// Responses SSE -> OpenAI Chat: the client is Chat and the upstream
+		// recorded on the request path is Responses.
+		if from == ProtocolOpenAIResponses && target == ProtocolOpenAIChat {
+			model := opts.RequestModel
+			if model == "" {
+				model = opts.ResolvedModel
+			}
+			if model == "" {
+				model = opts.Model
+			}
+			handler := NewResponsesToOpenAIStreamConverter(model, opts)
+			if store != nil {
+				store.Set(sid, &Session{ID: sid, From: target, To: from, StreamHandler: handler})
+			}
+			startData := handler.HandleStreamStart()
+			if len(data) > 0 {
+				if payload := extractSSEPayload(data); payload != nil {
+					chunkData, err := handler.HandleChunk(payload)
+					if err != nil {
+						return startData, err
+					}
+					if len(chunkData) > 0 {
+						if len(startData) > 0 {
+							return append(startData, append([]byte("\n\n"), chunkData...)...), nil
+						}
+						return chunkData, nil
+					}
+				}
+			}
+			return startData, nil
+		}
+
 		// Gemini streaming: each SSE chunk is a complete GeminiChatResponse,
 		// independently convertible to the target protocol via a streaming
 		// state machine that emits the correct event/delta format per chunk.
@@ -1220,7 +1252,7 @@ func HandleSSEEvent(sid, phase string, eventIndex int, data []byte, opts *Conver
 			case *StreamConverter, *AnthropicToOpenAIStreamConverter,
 				*GeminiToOpenAIStreamConverter, *GeminiToAnthropicStreamConverter,
 				*AnthropicToGeminiStreamConverter, *OpenAIToGeminiStreamConverter,
-				*ResponsesToAnthropicStreamConverter:
+				*ResponsesToAnthropicStreamConverter, *ResponsesToOpenAIStreamConverter:
 				return handler.EmitError(opts.ErrorMsg), nil
 			}
 		}
