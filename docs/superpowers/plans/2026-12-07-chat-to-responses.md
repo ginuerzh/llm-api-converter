@@ -170,3 +170,20 @@ Event mapping (Responses event → Chat chunk):
   - Full gate: `GOWORK=off go build ./...` and `GOWORK=off go vet ./...` → no output; `GOWORK=off go test ./... -count=1` → `convert`, `engine`, `rewriter` `ok`; `tests/e2e` fails with `failed to find workspace root: reached filesystem root without finding go.work`, an environment error of running from an external worktree, not a test failure.
 - Review findings and fixes: none beyond the test placement. The engine test asserts the session orientation (`From: chat, To: responses`) because the stream routing later depends on `sess.From`.
 - Deferred items/limitations: `tests/e2e` must be run from the main checkout (it resolves the parent workspace) before merging; the e2e suite also needs the gost and plugin binaries. No push, no tag, no cuttle dependency bump in this plan.
+
+---
+
+## Deployment record
+
+- Date: 2026-12-07. Status: **released and live in production**.
+- Repositories/commits:
+  - `llm-api-converter`: main `aaa8fe0`, annotated tag **`v0.8.0`** (pushed). Full Go gate green before the merge (`convert`, `engine`, `rewriter`; `tests/e2e` cannot run from an external worktree).
+  - `cuttle`: `faf67837` (`chore: bump llm-api-converter to v0.8.0`), which also updates `TestRewriteCapturesOriginalEffortOnEngineError` to force its engine error with the still-unsupported Gemini → Responses pair.
+- cuttle deployment: docker CI run `47792041874` success; `kubectl --context pi -n llm rollout restart deploy/llm-gw`; `/api/health` = `main-faf6783`, commit `faf67837`, builtAt `2026-12-07T09:38:59Z`; pod `llm-gw-69b49f7948-ksnwg`.
+- Production config edit: `/data/cuttle.yaml` node `n_zcyfy5lhpq` (`oc-go-free`) changed from `api: chat` to `api: responses` (backup `cuttle.yaml.bak-<unix>-pre-subq-responses` on the PVC), then `SIGHUP` → `config reloaded`.
+- Live verification through the production gateway (real bodies captured from earlier failures, model set to `claude-haiku-4-5` so the `claude-haiku` entrypoint selects the `free` route containing the node):
+  - Anthropic inbound, 141 KB body with tool history: streamed to `message_stop`, `stop_reason: tool_use`, usage with `cache_read_input_tokens`.
+  - OpenAI Chat inbound, 80 KB body with tool history: Chat SSE chunks with `tool_calls`, `finish_reason: tool_calls`, exactly one `[DONE]`, no error chunk.
+  - `/v1/messages/count_tokens`: local estimate `{"input_tokens":9}`.
+  - Logs in the window after the reload: 0 `validation_error`, 0 `response contains error`, 0 `no converter`.
+- Notes: the node still appears in the `free` and `executor` routes; other nodes are unchanged. The `stop` drop added in cuttle `8e564ce8` is now a safety net for chat-pinned nodes (a Responses target never receives `stop`). The console still labels subq's APIs `chat` because `Model.APIs` falls back to the listing API when the catalog has no `endpoints` array; that display is separate from the node pin.
