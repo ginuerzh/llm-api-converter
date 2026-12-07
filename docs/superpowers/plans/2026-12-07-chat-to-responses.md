@@ -97,7 +97,7 @@ Mapping:
 **Implementation record — Task 2**
 
 - Date/status: 2026-12-07, DONE. `ConvertResponsesToChatResponse` is registered for `{responses, chat}`; 7 new tests and the `./convert` gate pass.
-- Repository/commit: `llm-api-converter` worktree `/tmp/opencode/worktrees/llm-api-converter-chat-responses` (branch `feat/chat-to-responses`), implementation commit `TBD` (this record lands in the following docs commit).
+- Repository/commit: `llm-api-converter` worktree `/tmp/opencode/worktrees/llm-api-converter-chat-responses` (branch `feat/chat-to-responses`), implementation commit `32d0794` (this record lands in the following docs commit).
 - Files changed: `convert/chat_responses.go` (response converter, usage mapping, failed-reply error mapping); `convert/chat_responses_test.go` (7 tests); `convert/types.go` (additive optional `OpenAIUsage.CompletionTokensDetails` + `OpenAICompletionTokensDetails`); `convert/registry.go` (registry entry); this plan.
 - Tests/commands and results:
   - RED: `GOWORK=off go test ./convert -run TestConvertResponsesToChatResponse -count=1` → build failure, `undefined: ConvertResponsesToChatResponse`.
