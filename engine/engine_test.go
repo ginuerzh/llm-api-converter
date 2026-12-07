@@ -153,3 +153,29 @@ func TestParseModelMapAcceptsResponses(t *testing.T) {
 		t.Fatalf("model map = %+v", mm)
 	}
 }
+
+// Responses API usage is nested under response.usage, unlike Chat's top-level
+// usage. Streamed Responses bodies must still yield token counts.
+func TestExtractUsageResponsesEnvelope(t *testing.T) {
+	stream := []byte(`event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_1","usage":{"input_tokens":20719,"output_tokens":154,"total_tokens":20873,"input_tokens_details":{"cached_tokens":20608}}}}
+
+`)
+	input, output, cached := extractUsage(stream)
+	if input != 20719 || output != 154 || cached != 20608 {
+		t.Fatalf("extractUsage(stream) = %d/%d/%d, want 20719/154/20608", input, output, cached)
+	}
+
+	reply := []byte(`{"id":"resp_1","object":"response","usage":{"input_tokens":10,"output_tokens":3,"total_tokens":13,"input_tokens_details":{"cached_tokens":8}}}`)
+	input, output, cached = extractUsage(reply)
+	if input != 10 || output != 3 || cached != 8 {
+		t.Fatalf("extractUsage(body) = %d/%d/%d, want 10/3/8", input, output, cached)
+	}
+
+	// A Chat body keeps working.
+	chat := []byte(`data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":1}}}`)
+	input, output, cached = extractUsage(chat)
+	if input != 5 || output != 2 || cached != 1 {
+		t.Fatalf("extractUsage(chat) = %d/%d/%d, want 5/2/1", input, output, cached)
+	}
+}

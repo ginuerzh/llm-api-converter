@@ -15,7 +15,27 @@ type usageProbe struct {
 		PromptTokensDetails  struct {
 			CachedTokens int `json:"cached_tokens"`
 		} `json:"prompt_tokens_details"`
+		InputTokensDetails struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"input_tokens_details"`
 	} `json:"usage"`
+	// Response is the Responses API envelope: its usage is nested one level
+	// deeper than a Chat or Gemini body.
+	Response struct {
+		Usage struct {
+			InputTokens          int `json:"input_tokens"`
+			OutputTokens         int `json:"output_tokens"`
+			PromptTokens         int `json:"prompt_tokens"`
+			CompletionTokens     int `json:"completion_tokens"`
+			CacheReadInputTokens int `json:"cache_read_input_tokens"`
+			PromptTokensDetails  struct {
+				CachedTokens int `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
+			InputTokensDetails struct {
+				CachedTokens int `json:"cached_tokens"`
+			} `json:"input_tokens_details"`
+		} `json:"usage"`
+	} `json:"response"`
 	UsageMetadata struct {
 		PromptTokenCount        int `json:"promptTokenCount"`
 		CandidatesTokenCount    int `json:"candidatesTokenCount"`
@@ -56,6 +76,12 @@ func usageFromJSON(b []byte) (input, output, cached int) {
 	output = max(p.Usage.OutputTokens, p.Usage.CompletionTokens)
 	output = max(output, p.UsageMetadata.CandidatesTokenCount)
 	cached = max(p.Usage.CacheReadInputTokens, p.Usage.PromptTokensDetails.CachedTokens)
+	cached = max(cached, p.Usage.InputTokensDetails.CachedTokens)
 	cached = max(cached, p.UsageMetadata.CachedContentTokenCount)
+	// Responses API usage lives under response.usage, not at the top level.
+	input = max(input, max(p.Response.Usage.InputTokens, p.Response.Usage.PromptTokens))
+	output = max(output, max(p.Response.Usage.OutputTokens, p.Response.Usage.CompletionTokens))
+	cached = max(cached, max(p.Response.Usage.CacheReadInputTokens, p.Response.Usage.PromptTokensDetails.CachedTokens))
+	cached = max(cached, p.Response.Usage.InputTokensDetails.CachedTokens)
 	return input, output, cached
 }
