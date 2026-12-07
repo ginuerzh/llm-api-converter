@@ -89,12 +89,22 @@ Mapping:
 - `usage`: `input_tokens`/`output_tokens`/`total_tokens`, cached tokens → `prompt_tokens_details.cached_tokens`, reasoning tokens → `completion_tokens_details.reasoning_tokens`.
 - A failed response (`status=failed` or `error`) maps to a Chat-shaped error body.
 
-- [ ] **Step 1: Write failing tests**: text-only; reasoning + text; multiple function calls; incomplete/`length`; failed response; usage details; empty output.
-- [ ] **Step 2: Run them red.**
-- [ ] **Step 3: Implement and register.**
-- [ ] **Step 4: Run `./convert` gate.**
+- [x] **Step 1: Write failing tests**: text-only; reasoning + text; multiple function calls; incomplete/`length`; failed response; usage details; empty output.
+- [x] **Step 2: Run them red.**
+- [x] **Step 3: Implement and register.**
+- [x] **Step 4: Run `./convert` gate.**
 
-**Implementation record — Task 2** _(fill in after the task)_
+**Implementation record — Task 2**
+
+- Date/status: 2026-12-07, DONE. `ConvertResponsesToChatResponse` is registered for `{responses, chat}`; 7 new tests and the `./convert` gate pass.
+- Repository/commit: `llm-api-converter` worktree `/tmp/opencode/worktrees/llm-api-converter-chat-responses` (branch `feat/chat-to-responses`), implementation commit `TBD` (this record lands in the following docs commit).
+- Files changed: `convert/chat_responses.go` (response converter, usage mapping, failed-reply error mapping); `convert/chat_responses_test.go` (7 tests); `convert/types.go` (additive optional `OpenAIUsage.CompletionTokensDetails` + `OpenAICompletionTokensDetails`); `convert/registry.go` (registry entry); this plan.
+- Tests/commands and results:
+  - RED: `GOWORK=off go test ./convert -run TestConvertResponsesToChatResponse -count=1` → build failure, `undefined: ConvertResponsesToChatResponse`.
+  - GREEN: same command with `-v` → PASS (7 tests).
+  - Package gate: `GOWORK=off go test ./convert -count=1` → `ok`; `GOWORK=off go vet ./convert` → no output.
+- Review findings and fixes: the `OpenAIUsage` type had no output-side breakdown, so reasoning tokens had nowhere to go; added an optional `completion_tokens_details` field (`omitempty`, nil by default, so no existing converter's output changes). Tool-call ids prefer `call_id` and fall back to the item id, then to a generated `call_` id. `content` stays `null` beside tool calls unless the assistant also emitted text, matching Chat conventions.
+- Deferred items/limitations: `custom_tool_call` items are not mapped (no Chat equivalent beyond function calls); annotations on `output_text` are dropped. No streaming yet (Task 3).
 
 ---
 
