@@ -155,9 +155,18 @@ Event mapping (Responses event → Chat chunk):
 - Test: `convert/convert_test.go` (or a new `convert/chat_responses_engine_test.go`)
 - Modify: `README.md`, `README.zh-CN.md` (conversion matrix), `CLAUDE.md` (package layout line for `chat_responses.go`)
 
-- [ ] **Step 1: Write an engine-level test**: `Convert()` on a Chat request with a model map resolving to a Responses upstream returns a Responses request and stores `Session{From: chat, To: responses}`; `Convert()` on the Responses reply returns a Chat reply; `HandleSSEEvent` start/event/end on a Responses SSE stream returns Chat chunks ending in `[DONE]`.
-- [ ] **Step 2: Run it.**
-- [ ] **Step 3: Update the docs** (conversion matrix rows `OpenAI Request → Responses Request`, `Responses Response → OpenAI Response`, `Responses SSE → OpenAI SSE`).
-- [ ] **Step 4: Full gate**: `GOWORK=off go build ./...`, `go vet ./...`, `go test ./... -count=1`.
+- [x] **Step 1: Write an engine-level test**: `Convert()` on a Chat request with a model map resolving to a Responses upstream returns a Responses request and stores `Session{From: chat, To: responses}`; `Convert()` on the Responses reply returns a Chat reply; `HandleSSEEvent` start/event/end on a Responses SSE stream returns Chat chunks ending in `[DONE]`.
+- [x] **Step 2: Run it.**
+- [x] **Step 3: Update the docs** (conversion matrix rows `OpenAI Request → Responses Request`, `Responses Response → OpenAI Response`, `Responses SSE → OpenAI SSE`).
+- [x] **Step 4: Full gate**: `GOWORK=off go build ./...`, `go vet ./...`, `go test ./... -count=1`.
 
-**Implementation record — Task 4** _(fill in after the task)_
+**Implementation record — Task 4**
+
+- Date/status: 2026-12-07, DONE. Engine-level pair test passes; unit, engine and rewriter packages are green. `tests/e2e` cannot run from this worktree (see limitations).
+- Repository/commit: `llm-api-converter` worktree `/tmp/opencode/worktrees/llm-api-converter-chat-responses` (branch `feat/chat-to-responses`), commit `47de76c`.
+- Files changed: created `convert/chat_responses_engine_test.go`; `README.md`, `README.zh-CN.md` (conversion matrix rows and a `Responses API SSE → OpenAI Chat` paragraph); `CLAUDE.md` (package layout lines for the two new files); this plan.
+- Tests/commands and results:
+  - `GOWORK=off go test ./convert -run TestEngineChatClientResponsesUpstream -count=1 -v` → PASS.
+  - Full gate: `GOWORK=off go build ./...` and `GOWORK=off go vet ./...` → no output; `GOWORK=off go test ./... -count=1` → `convert`, `engine`, `rewriter` `ok`; `tests/e2e` fails with `failed to find workspace root: reached filesystem root without finding go.work`, an environment error of running from an external worktree, not a test failure.
+- Review findings and fixes: none beyond the test placement. The engine test asserts the session orientation (`From: chat, To: responses`) because the stream routing later depends on `sess.From`.
+- Deferred items/limitations: `tests/e2e` must be run from the main checkout (it resolves the parent workspace) before merging; the e2e suite also needs the gost and plugin binaries. No push, no tag, no cuttle dependency bump in this plan.
