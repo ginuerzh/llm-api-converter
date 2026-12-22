@@ -717,7 +717,9 @@ func passthrough(raw map[string]any, targetModel string, opts *ConvertOptions, o
 
 // replaceTopLevelModel replaces only the top-level JSON "model" value in body,
 // preserving field order and raw bytes for all other fields (such as nested
-// "model" strings inside messages or safeguards payloads).
+// "model" strings inside messages or safeguards payloads). If duplicate
+// top-level "model" keys are present, the last one is rewritten to match
+// encoding/json.Unmarshal precedence.
 func replaceTopLevelModel(body []byte, targetModel string) ([]byte, bool) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	tok, err := dec.Token()
@@ -727,6 +729,8 @@ func replaceTopLevelModel(body []byte, targetModel string) ([]byte, bool) {
 	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
 		return nil, false
 	}
+	var lastStart, lastEnd int64
+	found := false
 	for dec.More() {
 		keyTok, err := dec.Token()
 		if err != nil {
@@ -737,8 +741,7 @@ func replaceTopLevelModel(body []byte, targetModel string) ([]byte, bool) {
 			return nil, false
 		}
 		valStart := dec.InputOffset()
-		var raw json.RawMessage
-		if err := dec.Decode(&raw); err != nil {
+		if !skipJSONValue(dec) {
 			return nil, false
 		}
 		valEnd := dec.InputOffset()
@@ -750,24 +753,53 @@ func replaceTopLevelModel(body []byte, targetModel string) ([]byte, bool) {
 			return nil, false
 		}
 		vStart := valStart + int64(colon) + 1
-		for vStart < valEnd && (body[vStart] == ' ' || body[vStart] == '\t' || body[vStart] == '\r' || body[vStart] == '\n') {
+		for vStart < valEnd && isJSONSpace(body[vStart]) {
 			vStart++
 		}
 		vEnd := valEnd
-		for vEnd > vStart && (body[vEnd-1] == ' ' || body[vEnd-1] == '\t' || body[vEnd-1] == '\r' || body[vEnd-1] == '\n') {
+		for vEnd > vStart && isJSONSpace(body[vEnd-1]) {
 			vEnd--
 		}
-		quoted, err := json.Marshal(targetModel)
-		if err != nil {
-			return nil, false
-		}
-		out := make([]byte, 0, len(body)-int(vEnd-vStart)+len(quoted))
-		out = append(out, body[:vStart]...)
-		out = append(out, quoted...)
-		out = append(out, body[vEnd:]...)
-		return out, true
+		lastStart, lastEnd = vStart, vEnd
+		found = true
 	}
-	return nil, false
+	if !found {
+		return nil, false
+	}
+	quoted, err := json.Marshal(targetModel)
+	if err != nil {
+		return nil, false
+	}
+	out := make([]byte, 0, len(body)-int(lastEnd-lastStart)+len(quoted))
+	out = append(out, body[:lastStart]...)
+	out = append(out, quoted...)
+	out = append(out, body[lastEnd:]...)
+	return out, true
+}
+
+func skipJSONValue(dec *json.Decoder) bool {
+	depth := 0
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		if d, ok := tok.(json.Delim); ok {
+			switch d {
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+			}
+		}
+		if depth == 0 {
+			return true
+		}
+	}
+}
+
+func isJSONSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
 }
 
 // ---------------------------------------------------------------------------

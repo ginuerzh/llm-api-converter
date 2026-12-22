@@ -71,3 +71,36 @@ func TestPassthrough_ModelOnlyDoesNotMutateSafeguards(t *testing.T) {
 		t.Fatalf("nested safeguards model was corrupted: %s", s)
 	}
 }
+
+func TestReplaceTopLevelModel_DuplicateKeysRewritesLast(t *testing.T) {
+	input := `{"model":"first","messages":[{"role":"user","content":"hi"}],"model":"second"}`
+	want := `{"model":"first","messages":[{"role":"user","content":"hi"}],"model":"deepseek-chat"}`
+
+	got, ok := replaceTopLevelModel([]byte(input), "deepseek-chat")
+	if !ok {
+		t.Fatal("expected ok=true")
+	}
+	if string(got) != want {
+		t.Fatalf("unexpected output:\n got: %s\nwant: %s", got, want)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(got, &parsed); err != nil {
+		t.Fatalf("output is not valid JSON: %v", err)
+	}
+	if parsed["model"] != "deepseek-chat" {
+		t.Fatalf("got model=%q, want %q", parsed["model"], "deepseek-chat")
+	}
+}
+
+func TestReplaceTopLevelModel_NullValue(t *testing.T) {
+	input := `{"model": null, "messages":[]}`
+	want := `{"model": "deepseek-chat", "messages":[]}`
+
+	got, ok := replaceTopLevelModel([]byte(input), "deepseek-chat")
+	if !ok {
+		t.Fatal("expected ok=true")
+	}
+	if string(got) != want {
+		t.Fatalf("unexpected output:\n got: %s\nwant: %s", got, want)
+	}
+}
