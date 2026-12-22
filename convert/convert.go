@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -702,9 +701,10 @@ func passthrough(raw map[string]any, targetModel string, opts *ConvertOptions, o
 	if modelChanged || tokensInjected {
 		// Model-only: replace in original bytes to preserve field order.
 		if modelChanged && !tokensInjected {
-			result := modelValueRe.ReplaceAll(originalBody, []byte(`${1}"`+targetModel+`"`))
-			slog.Debug("passthrough with model rewrite (byte-level)", "model", targetModel)
-			return result, nil
+			if result, ok := replaceTopLevelModel(originalBody, targetModel); ok {
+				slog.Debug("passthrough with model rewrite (byte-level)", "model", targetModel)
+				return result, nil
+			}
 		}
 		if modified, err := json.Marshal(raw); err == nil {
 			slog.Debug("passthrough with rewrite", "model", targetModel)
@@ -715,7 +715,92 @@ func passthrough(raw map[string]any, targetModel string, opts *ConvertOptions, o
 	return originalBody, nil
 }
 
-var modelValueRe = regexp.MustCompile(`("model"\s*:\s*)"([^"\\]|\\.)*"`)
+// replaceTopLevelModel replaces only the top-level JSON "model" value in body,
+// preserving field order and raw bytes for all other fields (such as nested
+// "model" strings inside messages or safeguards payloads). If duplicate
+// top-level "model" keys are present, the last one is rewritten to match
+// encoding/json.Unmarshal precedence.
+func replaceTopLevelModel(body []byte, targetModel string) ([]byte, bool) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, false
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil, false
+	}
+	var lastStart, lastEnd int64
+	found := false
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, false
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return nil, false
+		}
+		valStart := dec.InputOffset()
+		if !skipJSONValue(dec) {
+			return nil, false
+		}
+		valEnd := dec.InputOffset()
+		if key != "model" {
+			continue
+		}
+		colon := bytes.IndexByte(body[valStart:valEnd], ':')
+		if colon < 0 {
+			return nil, false
+		}
+		vStart := valStart + int64(colon) + 1
+		for vStart < valEnd && isJSONSpace(body[vStart]) {
+			vStart++
+		}
+		vEnd := valEnd
+		for vEnd > vStart && isJSONSpace(body[vEnd-1]) {
+			vEnd--
+		}
+		lastStart, lastEnd = vStart, vEnd
+		found = true
+	}
+	if !found {
+		return nil, false
+	}
+	quoted, err := json.Marshal(targetModel)
+	if err != nil {
+		return nil, false
+	}
+	out := make([]byte, 0, len(body)-int(lastEnd-lastStart)+len(quoted))
+	out = append(out, body[:lastStart]...)
+	out = append(out, quoted...)
+	out = append(out, body[lastEnd:]...)
+	return out, true
+}
+
+func skipJSONValue(dec *json.Decoder) bool {
+	depth := 0
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		if d, ok := tok.(json.Delim); ok {
+			switch d {
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+			}
+		}
+		if depth == 0 {
+			return true
+		}
+	}
+}
+
+func isJSONSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
 
 // ---------------------------------------------------------------------------
 // SSE stream lifecycle
