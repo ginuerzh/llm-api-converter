@@ -179,3 +179,29 @@ data: {"type":"response.completed","response":{"id":"resp_1","usage":{"input_tok
 		t.Fatalf("extractUsage(chat) = %d/%d/%d, want 5/2/1", input, output, cached)
 	}
 }
+
+func TestResolverProtocolWithoutRename(t *testing.T) {
+	for _, tc := range []struct{ model, protocol, want string }{
+		{"claude", "anthropic", "input_schema"}, {"alias", "anthropic", "input_schema"},
+		{"CLAUDE", "anthropic", "input_schema"}, {"claude", "openai", "function"},
+	} {
+		t.Run(tc.model+"-"+tc.protocol, func(t *testing.T) {
+			e := New(Options{ResolveModel: func(string, string) (string, string, string) { return "claude", tc.protocol, "" }})
+			body := `{"model":"` + tc.model + `", "max_tokens":64,"system":"test","messages":[{"role":"user","content":"hi"}],"tools":[{"name":"run","input_schema":{"type":"object"}}],"safeguards":[{"type":"dangerous_tool_use","classifier_context":{"model":"nested"}}]}`
+			out, err := e.Rewrite(context.Background(), []byte(body), Meta{Direction: "request", URI: "/v1/messages?beta=true", SID: "req"})
+			if err != nil || !strings.Contains(string(out.Data), tc.want) {
+				t.Fatalf("%s %v", out.Data, err)
+			}
+			if tc.protocol == "anthropic" {
+				if want := strings.Replace(body, tc.model, "claude", 1); string(out.Data) != want {
+					t.Fatalf("unexpected rewrite: %s", out.Data)
+				}
+				resp := `{"type":"message","role":"assistant","content":[{"type":"tool_use","id":"abc","name":"run","input":{}}],"safeguard_results":[{"type":"dangerous_tool_use","status":{"type":"available","tool_uses":{"abc":{"type":"unavailable","reason":"error"}}}}]}`
+				got, err := e.Rewrite(context.Background(), []byte(resp), Meta{Direction: "response", URI: "/v1/messages", SID: "req"})
+				if err != nil || string(got.Data) != resp {
+					t.Fatalf("%s %v", got.Data, err)
+				}
+			}
+		})
+	}
+}

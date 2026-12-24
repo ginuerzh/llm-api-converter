@@ -701,7 +701,7 @@ func passthrough(raw map[string]any, targetModel string, opts *ConvertOptions, o
 	if modelChanged || tokensInjected {
 		// Model-only: replace in original bytes to preserve field order.
 		if modelChanged && !tokensInjected {
-			if result, ok := replaceTopLevelModel(originalBody, targetModel); ok {
+			if result, ok := ReplaceTopLevelModel(originalBody, targetModel); ok {
 				slog.Debug("passthrough with model rewrite (byte-level)", "model", targetModel)
 				return result, nil
 			}
@@ -715,12 +715,12 @@ func passthrough(raw map[string]any, targetModel string, opts *ConvertOptions, o
 	return originalBody, nil
 }
 
-// replaceTopLevelModel replaces only the top-level JSON "model" value in body,
+// ReplaceTopLevelModel replaces only the top-level JSON "model" value in body,
 // preserving field order and raw bytes for all other fields (such as nested
 // "model" strings inside messages or safeguards payloads). If duplicate
 // top-level "model" keys are present, the last one is rewritten to match
 // encoding/json.Unmarshal precedence.
-func replaceTopLevelModel(body []byte, targetModel string) ([]byte, bool) {
+func ReplaceTopLevelModel(body []byte, targetModel string) ([]byte, bool) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	tok, err := dec.Token()
 	if err != nil {
@@ -763,12 +763,15 @@ func replaceTopLevelModel(body []byte, targetModel string) ([]byte, bool) {
 		lastStart, lastEnd = vStart, vEnd
 		found = true
 	}
-	if !found {
+	if !found || !json.Valid(body) {
 		return nil, false
 	}
 	quoted, err := json.Marshal(targetModel)
 	if err != nil {
 		return nil, false
+	}
+	if bytes.Equal(body[lastStart:lastEnd], quoted) {
+		return body, true
 	}
 	out := make([]byte, 0, len(body)-int(lastEnd-lastStart)+len(quoted))
 	out = append(out, body[:lastStart]...)
