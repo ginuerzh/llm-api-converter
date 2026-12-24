@@ -10,9 +10,9 @@ func TestReplaceTopLevelModel_PreservesNestedAndOrder(t *testing.T) {
 	input := `{"stream":true,"safeguards":{"transcript":[{"role":"assistant","model":"nested-keep"}]},"messages":[{"role":"user","content":"{\"model\":\"inner-keep\"}"}],"model" : "claude-sonnet-4-6","max_tokens":1024}`
 	want := `{"stream":true,"safeguards":{"transcript":[{"role":"assistant","model":"nested-keep"}]},"messages":[{"role":"user","content":"{\"model\":\"inner-keep\"}"}],"model" : "deepseek-chat","max_tokens":1024}`
 
-	got, ok := replaceTopLevelModel([]byte(input), "deepseek-chat")
+	got, ok := ReplaceTopLevelModel([]byte(input), "deepseek-chat")
 	if !ok {
-		t.Fatal("expected replaceTopLevelModel to return ok=true")
+		t.Fatal("expected ReplaceTopLevelModel to return ok=true")
 	}
 	if string(got) != want {
 		t.Fatalf("unexpected output:\n got: %s\nwant: %s", got, want)
@@ -23,7 +23,7 @@ func TestReplaceTopLevelModel_SpecialCharsAndDollar(t *testing.T) {
 	input := `{"model":"old-model","safeguards":{"note":"keep \"model\":\"other\""}}`
 	target := `vendor/$1/"quoted"`
 
-	got, ok := replaceTopLevelModel([]byte(input), target)
+	got, ok := ReplaceTopLevelModel([]byte(input), target)
 	if !ok {
 		t.Fatal("expected ok=true")
 	}
@@ -41,13 +41,13 @@ func TestReplaceTopLevelModel_SpecialCharsAndDollar(t *testing.T) {
 }
 
 func TestReplaceTopLevelModel_NoTopLevelModelOrNonObject(t *testing.T) {
-	if _, ok := replaceTopLevelModel([]byte(`{"nested":{"model":"x"}}`), "y"); ok {
+	if _, ok := ReplaceTopLevelModel([]byte(`{"nested":{"model":"x"}}`), "y"); ok {
 		t.Fatal("expected ok=false when top-level model is absent")
 	}
-	if _, ok := replaceTopLevelModel([]byte(`[{"model":"x"}]`), "y"); ok {
+	if _, ok := ReplaceTopLevelModel([]byte(`[{"model":"x"}]`), "y"); ok {
 		t.Fatal("expected ok=false for JSON array")
 	}
-	if _, ok := replaceTopLevelModel([]byte(`not-json`), "y"); ok {
+	if _, ok := ReplaceTopLevelModel([]byte(`not-json`), "y"); ok {
 		t.Fatal("expected ok=false for invalid JSON")
 	}
 }
@@ -76,7 +76,7 @@ func TestReplaceTopLevelModel_DuplicateKeysRewritesLast(t *testing.T) {
 	input := `{"model":"first","messages":[{"role":"user","content":"hi"}],"model":"second"}`
 	want := `{"model":"first","messages":[{"role":"user","content":"hi"}],"model":"deepseek-chat"}`
 
-	got, ok := replaceTopLevelModel([]byte(input), "deepseek-chat")
+	got, ok := ReplaceTopLevelModel([]byte(input), "deepseek-chat")
 	if !ok {
 		t.Fatal("expected ok=true")
 	}
@@ -96,7 +96,7 @@ func TestReplaceTopLevelModel_NullValue(t *testing.T) {
 	input := `{"model": null, "messages":[]}`
 	want := `{"model": "deepseek-chat", "messages":[]}`
 
-	got, ok := replaceTopLevelModel([]byte(input), "deepseek-chat")
+	got, ok := ReplaceTopLevelModel([]byte(input), "deepseek-chat")
 	if !ok {
 		t.Fatal("expected ok=true")
 	}

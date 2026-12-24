@@ -121,7 +121,8 @@ func (e *Engine) Rewrite(ctx context.Context, data []byte, meta Meta) (Result, e
 		res.LogicalModel = logical
 		if target != "" {
 			res.TargetModel = target
-			if !strings.EqualFold(target, res.ClientModel) {
+			// A resolver can select a wire protocol without renaming the model.
+			if protocol != "" || !strings.EqualFold(target, res.ClientModel) {
 				mm := make(convert.ModelMap, 0, len(opts.ModelMap)+1)
 				mm = append(mm, convert.ModelMapEntry{
 					SourcePrefix: strings.ToLower(res.ClientModel),
@@ -227,20 +228,8 @@ func replaceModel(body []byte, model string) []byte {
 	if len(body) == 0 || model == "" {
 		return body
 	}
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return body
-	}
-	if _, ok := raw["model"]; !ok {
-		return body
-	}
-	v, err := json.Marshal(model)
-	if err != nil {
-		return body
-	}
-	raw["model"] = v
-	out, err := json.Marshal(raw)
-	if err != nil {
+	out, ok := convert.ReplaceTopLevelModel(body, model)
+	if !ok {
 		return body
 	}
 	return out
