@@ -523,31 +523,25 @@ func Convert(body []byte, opts *ConvertOptions) ([]byte, error) {
 		}
 	}
 
-	// Responses API uses its own routing.
-	if source == ProtocolOpenAIResponses {
-		if dir == DirectionRequest {
-			slog.Debug("Responses request => converting")
-			if opts.SID != "" && opts.SessionStore != nil {
-				sess := &Session{ID: opts.SID, From: source, IsResponses: true}
-				opts.SessionStore.Set(opts.SID, sess)
-			}
-			return convertResponsesRequest(body, opts)
-		}
-		// A Responses reply may need conversion when the client is not a
-		// Responses client (for example an Anthropic client). Fall through to
-		// the normal response path, which resolves the client protocol and
-		// dispatches the registered pair.
-	}
-
 	// Resolve downstream protocol from model map.
 	model, _ := raw["model"].(string)
 	targetModel, downstream := resolveModel(model, source, opts.ModelMap)
 	opts.ResolvedModel = targetModel
 
 	if dir == DirectionRequest {
-		// Request path: store both protocols for the response and stream paths.
+		// Only translated Responses requests need the Chat/Anthropic return path.
+		// Native Responses requests and SSE events use the regular passthrough.
+		translateResponses := source == ProtocolOpenAIResponses && downstream != ProtocolOpenAIResponses
 		if opts.SID != "" && opts.SessionStore != nil {
-			opts.SessionStore.Set(opts.SID, &Session{ID: opts.SID, From: source, To: downstream})
+			opts.SessionStore.Set(opts.SID, &Session{
+				ID: opts.SID, From: source, To: downstream, IsResponses: translateResponses,
+			})
+		}
+		if translateResponses {
+			if downstream == ProtocolAnthropic {
+				return ConvertResponsesToAnthropic(body, opts)
+			}
+			return ConvertResponsesToChat(body, opts)
 		}
 
 		// Passthrough if source matches downstream protocol.

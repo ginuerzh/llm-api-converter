@@ -555,6 +555,71 @@ func TestConvertAnthropicToResponses_MaxTokens(t *testing.T) {
 // Full Convert() path integration tests
 // ---------------------------------------------------------------------------
 
+func TestConvert_ResponsesToResponses(t *testing.T) {
+	for _, tc := range []struct{ name, request, want string }{
+		{
+			"alias",
+			`{"model":"alias","input":"hi","max_output_tokens":64,"previous_response_id":"resp_prev","metadata":{"model":"alias"}}`,
+			`{"model":"native","input":"hi","max_output_tokens":64,"previous_response_id":"resp_prev","metadata":{"model":"alias"}}`,
+		},
+		{
+			"same model",
+			`{"model":"native","input":[{"role":"user","content":"hi"}],"store":false}`,
+			`{"model":"native","input":[{"role":"user","content":"hi"}],"store":false}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := &ConvertOptions{
+				Direction: "request", SID: "req", SessionStore: NewSessionStore(),
+				ModelMap: ModelMap{{SourcePrefix: "*", TargetModel: "native", Protocol: "responses"}},
+			}
+			out, err := Convert([]byte(tc.request), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(out) != tc.want {
+				t.Fatalf("request = %s, want %s", out, tc.want)
+			}
+
+			opts.Direction = "response"
+			reply := `{"id":"resp_1","object":"response","model":"native","status":"completed","output":[]}`
+			out, err = Convert([]byte(reply), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(out) != reply {
+				t.Fatalf("reply = %s, want %s", out, reply)
+			}
+		})
+	}
+}
+
+func TestHandleSSEEventResponsesToResponses(t *testing.T) {
+	opts := &ConvertOptions{
+		Direction: "request", SID: "req", SessionStore: NewSessionStore(),
+		ModelMap: ModelMap{{SourcePrefix: "alias", TargetModel: "native", Protocol: "responses"}},
+	}
+	if _, err := Convert([]byte(`{"model":"alias","input":"hi","stream":true}`), opts); err != nil {
+		t.Fatal(err)
+	}
+
+	opts.Direction = "response"
+	for i, event := range []struct{ phase, data string }{
+		{"start", `data: {"type":"response.created","response":{"id":"resp_1","model":"native"}}`},
+		{"event", `data: {"type":"response.output_text.delta","item_id":"msg_1","delta":"hello"}`},
+		{"event", `data: {"type":"response.completed","response":{"id":"resp_1","status":"completed"}}`},
+		{"end", ""},
+	} {
+		out, err := HandleSSEEvent(opts.SID, event.phase, i, []byte(event.data), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(out) != event.data {
+			t.Errorf("event %d = %s, want %s", i, out, event.data)
+		}
+	}
+}
+
 func TestConvert_ResponsesToChatRoundTrip(t *testing.T) {
 	sid := "test-roundtrip-chat"
 	opts := &ConvertOptions{Model: "claude-sonnet-4-20250514", MaxTokens: 8192, SID: sid}

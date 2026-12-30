@@ -179,8 +179,8 @@ claude
 
 - `claude-opus=deepseek-v4-pro:openai`：将模型名以 `claude-opus` 开头的请求路由到 DeepSeek V4 Pro，并执行 Anthropic→OpenAI 转换
 - `*=deepseek-v4-flash:openai`：兜底项，匹配任何未命中的模型前缀，同样转换为 OpenAI
-- **下游协议覆盖**：在 target 后追加 `:openai`、`:anthropic` 或 `:gemini` 来声明后端使用的协议格式（`prefix=target:protocol`）。**不带协议后缀时，默认是透传**——报文仅重写模型名后原样通过，不做格式转换。带 `:openai`/`:anthropic`/`:gemini` 时，若传入协议与声明的协议不同则执行转换；若相同则仅重写模型名。该覆盖在请求和响应两个方向都生效（通过按会话跟踪客户端协议实现）。示例：`claude-opus=deepseek-v4-pro:openai`——传入 Anthropic 与 `:openai` 不同，执行 Anthropic→OpenAI 转换；`claude-opus=deepseek-v4-pro:anthropic`——传入 Anthropic 与之匹配，仅重写模型名。
-- 注意：`:responses` 不是合法的覆盖值（只支持 `openai`/`anthropic`/`gemini`）；Responses API 流量通过报文标记和会话存储检测并路由，不走 model map。空 target（如 `claude-opus=:openai`）会在解析阶段被拒绝。
+- 用 `prefix=target:protocol` 指定**下游协议**，可选 `:openai`、`:responses`、`:anthropic` 和 `:gemini`。匹配的映射没有协议后缀，或声明的协议与请求相同时，仅重写模型名。空目标（如 `claude-opus=:openai`）会在解析时被拒绝。
+- 对于 Responses 客户端，`alias=native:responses` 会保留 `input`、`previous_response_id` 和原生 SSE 事件。使用 `:openai` 可将请求转换为 Chat Completions，并将上游回复转换回 Responses 格式。
 
 请根据你的 opencode-go 部署可用的模型，相应调整 `--model-map`。
 
@@ -207,7 +207,7 @@ Codex CLI 发送 Responses API 格式（`POST /v1/responses`，包含 `{model, i
   --model-map "gpt-4=deepseek-v4-pro:openai,*=deepseek-v4-flash:openai"
 ```
 
-`:openai` 协议覆盖声明下游使用 OpenAI Chat Completions。Responses API 检测先于透传判断执行，因此请求仍会走完整转换（Responses → Chat）；在响应路径上，它防止 Chat 响应在返回时被错误地转换为 Anthropic 格式。
+这里的 `:openai` 对应下面 GOST 配置中的 `/v1/chat/completions` 上游路径。使用原生 Responses 上游时，指定 `:responses` 并将请求转发到 `/v1/responses`。
 
 **2. 配置 GOST 拦截 Codex CLI 的 API 调用并通过转换器转发：**
 
@@ -424,7 +424,7 @@ response.created → response.in_progress → output_item.added → content_part
 | `--addr` | `:8000` | 监听地址 |
 | `--model` | `deepseek-chat` | 默认兜底模型 ID |
 | `--max-tokens` | `8192` | 默认 max_tokens |
-| `--model-map` | `` | 模型映射：`prefix=target[:protocol],...`（`*` 为兜底，protocol: openai\|anthropic\|gemini） |
+| `--model-map` | `` | 模型映射：`prefix=target[:protocol],...`（`*` 为兜底，protocol: openai\|responses\|anthropic\|gemini） |
 | `--cache` | `memory` | 推理缓存后端：`memory` 或 `file:<path>` |
 | `--filter-redacted-thinking` | `false` | 从 Anthropic 响应中移除 `redacted_thinking` 内容块（OpenRouter 兼容） |
 | `--log.level` | `info` | 日志级别 |
