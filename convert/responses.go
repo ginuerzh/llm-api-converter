@@ -1026,17 +1026,6 @@ func resolveResponseModel(upstreamModel string, opts *ConvertOptions) string {
 	return upstreamModel
 }
 
-// convertResponsesRequest routes a Responses API request to the appropriate
-// upstream protocol (Chat or Anthropic) based on model-map resolution.
-func convertResponsesRequest(body []byte, opts *ConvertOptions) ([]byte, error) {
-	model := extractModelFromData(body)
-	_, proto := resolveModel(model, ProtocolOpenAIResponses, opts.ModelMap)
-	if proto == ProtocolAnthropic {
-		return ConvertResponsesToAnthropic(body, opts)
-	}
-	return ConvertResponsesToChat(body, opts)
-}
-
 // convertToResponsesResponse converts an upstream Chat or Anthropic response
 // back to Responses API format.
 func convertToResponsesResponse(body []byte, opts *ConvertOptions) ([]byte, error) {

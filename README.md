@@ -181,8 +181,8 @@ All Anthropic traffic from Claude Code is intercepted by GOST, converted to Open
 
 - `claude-opus=deepseek-v4-pro:openai`: Routes requests with model name starting with `claude-opus` to DeepSeek V4 Pro, converting Anthropic→OpenAI
 - `*=deepseek-v4-flash:openai`: Catch-all fallback for any unmatched model prefix, also converting to OpenAI
-- **Downstream protocol override**: Append `:openai`, `:anthropic`, or `:gemini` after the target to declare what format the backend speaks (`prefix=target:protocol`). **Without a protocol suffix, the default is passthrough** — the body passes through with only the model name rewritten, no format conversion. With `:openai`/`:anthropic`/`:gemini`, conversion runs when the incoming protocol differs from the declared one; when they match, only the model is rewritten. The override applies on both request and response paths via per-session client protocol tracking. Example: `claude-opus=deepseek-v4-pro:openai` — incoming Anthropic differs from `:openai`, so Anthropic→OpenAI conversion runs; `claude-opus=deepseek-v4-pro:anthropic` — incoming Anthropic matches, so only the model is rewritten.
-- Note: `:responses` is not a valid override (only `openai`/`anthropic`/`gemini`); Responses API traffic is detected and routed via body markers and the session store, not the model map. Empty targets (e.g. `claude-opus=:openai`) are rejected at parse time.
+- Set the **downstream protocol** in `prefix=target:protocol` with `:openai`, `:responses`, `:anthropic`, or `:gemini`. A matching rule that omits the suffix or specifies the incoming protocol rewrites only the model name. Empty targets such as `claude-opus=:openai` are rejected at parse time.
+- For a Responses client, `alias=native:responses` preserves `input`, `previous_response_id`, and native SSE events. Use `:openai` to convert the request to Chat Completions and translate the upstream reply back to Responses.
 
 Update the `--model-map` to match your opencode-go deployment's available models.
 
@@ -209,7 +209,7 @@ Codex CLI sends Responses API format (`POST /v1/responses` with `{model, input, 
   --model-map "gpt-4=deepseek-v4-pro:openai,*=deepseek-v4-flash:openai"
 ```
 
-The `:openai` protocol override declares the downstream speaks OpenAI Chat Completions. Responses API detection runs before the passthrough check, so the request still gets full conversion (Responses → Chat); on the response path it prevents the Chat response from being wrongly converted to Anthropic format on the way back.
+The `:openai` suffix matches the upstream `/v1/chat/completions` path in the GOST configuration below. For a native Responses upstream, use `:responses` and forward to `/v1/responses`.
 
 **2. Configure GOST to intercept Codex CLI's API calls and forward them through the converter:**
 
@@ -426,7 +426,7 @@ The cache backend is pluggable via the `ReasoningStore` interface (`Get`, `Set`,
 | `--addr` | `:8000` | Listening address |
 | `--model` | `deepseek-chat` | Default fallback model ID |
 | `--max-tokens` | `8192` | Default max_tokens |
-| `--model-map` | `` | Model mapping: `prefix=target[:protocol],...` (* for catch-all, protocol: openai\|anthropic\|gemini) |
+| `--model-map` | `` | Model mapping: `prefix=target[:protocol],...` (* for catch-all, protocol: openai\|responses\|anthropic\|gemini) |
 | `--cache` | `memory` | Reasoning cache backend: `memory` or `file:<path>` |
 | `--filter-redacted-thinking` | `false` | Strip `redacted_thinking` blocks from Anthropic responses (OpenRouter compat) |
 | `--log.level` | `info` | Log level |
